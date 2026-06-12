@@ -1,0 +1,73 @@
+stages:
+  - validate
+  - sast
+  - dependencies
+  - secrets
+  - docker_scan
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  paths:
+    - .cache/pip
+
+validate_python:
+  stage: validate
+  image: python:3.11-slim
+  script:
+    - python --version
+    - pip install --no-cache-dir -r requirements.txt
+    - python -m py_compile app/app.py
+    - python -m py_compile bot/bot.py
+    - python -m py_compile agent/agent.py
+    - python -m py_compile security/scanner.py
+    - echo "Python validation completed successfully"
+
+sast_scan:
+  stage: sast
+  image: python:3.11-slim
+  script:
+    - pip install --no-cache-dir bandit==1.7.10
+    - bandit -r app bot agent security -ll
+  allow_failure: false
+
+dependency_scan:
+  stage: dependencies
+  image: python:3.11-slim
+  script:
+    - pip install --no-cache-dir pip-audit==2.7.3
+    - pip-audit -r requirements.txt
+  allow_failure: false
+
+secret_scan:
+  stage: secrets
+  image: python:3.11-slim
+  script:
+    - echo "Running simple secret scan"
+    - |
+      if grep -RInE "([0-9]{8,12}:[A-Za-z0-9_-]{30,}|glpat-[A-Za-z0-9_-]{20,})" . \
+        --exclude-dir=.git \
+        --exclude-dir=env \
+        --exclude-dir=venv \
+        --exclude=.env \
+        --exclude=.env.example \
+        --exclude=security_scan_report.txt; then
+        echo "Secret detected"
+        exit 1
+      else
+        echo "No secrets detected"
+      fi
+  allow_failure: false
+
+dockerfile_scan:
+  stage: docker_scan
+  image: python:3.11-slim
+  script:
+    - echo "Checking Dockerfile security"
+    - test -f Dockerfile
+    - grep -q "FROM python:3.11-slim" Dockerfile
+    - grep -q -- "--no-cache-dir" Dockerfile
+    - grep -q "USER appuser" Dockerfile
+    - echo "Dockerfile scan passed"
+  allow_failure: false
